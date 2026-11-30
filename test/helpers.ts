@@ -439,6 +439,7 @@ export function runPi(
       env: {
         ...process.env,
         PI_CODING_AGENT_DIR: sandbox.agentDir,
+        OMO_CODING_AGENT_DIR: sandbox.agentDir,
         PI_SKIP_VERSION_CHECK: "1",
         PI_TELEMETRY: "0",
         LANGFUSE_PUBLIC_KEY: undefined,
@@ -458,6 +459,10 @@ export function runPi(
         LANGFUSE_PI_PARENT_SESSION_ID: undefined,
         LANGFUSE_PI_PARENT_DEPTH: undefined,
         LANGFUSE_PI_PARENT_EXTERNAL_TRACE: undefined,
+        LANGFUSE_PI_PARENT_JIRA_KEY: undefined,
+        LANGFUSE_JIRA_ID: undefined,
+        LANGFUSE_JIRA_PROJECTS: undefined,
+        LANGFUSE_REQUIRE_JIRA: undefined,
         // The subagent fixture uses these values.
         TEST_PI_BIN: PI_BIN,
         TEST_LANGFUSE_EXTENSION: EXTENSION,

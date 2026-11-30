@@ -211,13 +211,16 @@ describe("integration: pi -> extension -> Langfuse export", () => {
     }
   });
 
-  it("continues the session: turn 2 shares the session id and increments the turn number", async () => {
+  it("restores the Jira tag and turn number when continuing the session", async () => {
     const capture = await startCaptureServer();
     try {
       const sandbox = createSandbox(mock.port);
       const env = buildLangfuseEnv(capture);
-      assert.equal((await runPi(sandbox, "First prompt", { env })).status, 0);
-      assert.equal((await runPi(sandbox, "Second prompt", { env, continue: true })).status, 0);
+      const first = await runPi(sandbox, "Work on Jira ticket SDEV-123", { env });
+      assert.equal(first.status, 0, first.stderr);
+      const resumed = await runPi(sandbox, "Second prompt", { env, continue: true });
+      assert.equal(resumed.status, 0, resumed.stderr);
+      assert.doesNotMatch(first.stderr + resumed.stderr, /(?:is not iterable|Extension .* error:)/);
       await waitForRequests(capture, 2);
       const roots = findSpansByName(capture.spans(), "Conversational Turn");
 
@@ -225,6 +228,7 @@ describe("integration: pi -> extension -> Langfuse export", () => {
       const [t1, t2] = [...roots].sort((a, b) => (a.startNs < b.startNs ? -1 : 1));
       assert.notEqual(t1!.traceId, t2!.traceId, "each prompt is its own trace");
       assert.equal(t1!.attrs["session.id"], t2!.attrs["session.id"], "same pi session");
+      assert.equal(t2!.attrs["langfuse.observation.metadata.jira_id"], "SDEV-123");
       assert.equal(Number(t1!.attrs["langfuse.observation.metadata.turn_number"]), 1);
       assert.equal(
         Number(t2!.attrs["langfuse.observation.metadata.turn_number"]),

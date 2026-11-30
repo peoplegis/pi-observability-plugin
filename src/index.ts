@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   type ExtensionAPI,
   type ExtensionContext,
+  type SessionEntry,
   convertToLlm,
   getAgentDir,
   SessionManager,
@@ -873,19 +874,17 @@ export default function (pi: ExtensionAPI) {
     return runtime;
   };
 
-  const resolveTurnNumber = (ctx: ExtensionContext, promptText: string): number => {
+  const resolveTurnNumber = async (ctx: ExtensionContext, promptText: string): Promise<number> => {
     try {
-      const entries = ctx.sessionManager.getEntries() as Array<{
-        type?: string;
-        message?: { role?: string; content?: unknown };
-      }>;
+      const entries = await ctx.sessionManager.getEntries();
       const userMessages = entries.filter(
-        (e) => e.type === "message" && e.message?.role === "user",
+        (e): e is Extract<SessionEntry, { type: "message" }> =>
+          e.type === "message" && e.message.role === "user",
       );
       let count = userMessages.length;
       const last = userMessages[userMessages.length - 1];
       // before_agent_start may fire before or after the prompt is appended.
-      if (last && extractText(last.message?.content) !== promptText) count += 1;
+      if (last && (!("content" in last.message) || extractText(last.message.content) !== promptText)) count += 1;
       if (count < 1) count = 1;
       fallbackTurnCounter = count;
       return count;
@@ -997,7 +996,11 @@ export default function (pi: ExtensionAPI) {
       gitBranch = undefined;
     }
     let restored: { key: string | null } | undefined;
-    for (const entry of ctx.sessionManager.getBranch()) {
+    // Senpi's getBranch can start at the latest compaction; a Jira tag may predate it.
+    const history: ExtensionContext["sessionManager"] & {
+      getFullBranch?(): Promise<SessionEntry[]>;
+    } = ctx.sessionManager;
+    for (const entry of await (history.getFullBranch?.() ?? history.getBranch())) {
       if (entry.type === "custom" && entry.customType === JIRA_ENTRY_TYPE) {
         restored = entry.data as { key: string | null };
       }
@@ -1026,9 +1029,11 @@ export default function (pi: ExtensionAPI) {
           ctx.ui.notify(`JIRA issue ${key} does not exist (or is not visible to you)`, "error");
           return;
         }
-        const hasContext = (entries: ReadonlyArray<any>) =>
+        const hasContext = (entries: readonly SessionEntry[]) =>
           entries.some(
-            (e) => e.type === "custom_message" && e.customType === JIRA_CONTEXT_TYPE && e.details?.key === key,
+            (e) =>
+              e.type === "custom_message" && e.customType === JIRA_CONTEXT_TYPE &&
+              typeof e.details === "object" && e.details !== null && "key" in e.details && e.details.key === key,
           );
         if (ctx.hasUI) {
           let related: RelatedSession[] = [];
@@ -1048,7 +1053,7 @@ export default function (pi: ExtensionAPI) {
               const text = lookup.status === "found" ? lookup.context : undefined;
               await ctx.switchSession(picked.path, {
                 withSession: async (rctx) => {
-                  if (text && !hasContext(rctx.sessionManager.getEntries())) {
+                  if (text && !hasContext(await rctx.sessionManager.getEntries())) {
                     await rctx.sendMessage({
                       customType: JIRA_CONTEXT_TYPE,
                       content: text,
@@ -1065,7 +1070,7 @@ export default function (pi: ExtensionAPI) {
         }
         setJiraKey(key);
         if (lookup.status === "found") {
-          if (!hasContext(ctx.sessionManager.getEntries())) {
+          if (!hasContext(await ctx.sessionManager.getEntries())) {
             pi.sendMessage({
               customType: JIRA_CONTEXT_TYPE,
               content: lookup.context,
@@ -1093,14 +1098,14 @@ export default function (pi: ExtensionAPI) {
     return { action: "handled" };
   });
 
-  pi.on("before_agent_start", (event, ctx) => {
+  pi.on("before_agent_start", async (event, ctx) => {
     debug("before_agent_start");
     ensureRuntime();
     debug("runtime ready"); 
     if (state) finalizeRoot({ cancelled: true });
 
     const sessionId = ctx.sessionManager.getSessionId();
-    const turnNumber = resolveTurnNumber(ctx, event.prompt);
+    const turnNumber = await resolveTurnNumber(ctx, event.prompt);
     const promptImages = extractImages(event.images);
     const userText = [event.prompt, ...promptImages.map(describeImage)].filter(Boolean).join("\n");
     lastPromptText = userText;
